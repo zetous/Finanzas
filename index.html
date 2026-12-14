@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF6F1">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Finanzas">
+  <title>Finanzas</title>
+  <meta name="claude:search" content="App de control de gastos personales con diseño pastel, instalable en el móvil. Registra gastos, ingresos y gastos compartidos, muestra presupuestos por categoría, análisis anual tipo hoja de cálculo, patrimonio y objetivos de ahorro. Parecida a una app de finanzas tipo Fintonic o Spendee. Arranca con datos de ejemplo.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <main id="main"><div class="loading"><span>🌸</span><p>Cargando tus finanzas…</p></div></main>
+
+  <nav class="tabbar">
+    <button data-act="goto" data-tab="inicio" class="on"><span>🏡</span><small>Inicio</small></button>
+    <button data-act="goto" data-tab="movs"><span>🧾</span><small>Movimientos</small><b id="badge" hidden></b></button>
+    <button data-act="add" class="fab" aria-label="Añadir movimiento"><span>＋</span></button>
+    <button data-act="goto" data-tab="analisis"><span>📊</span><small>Análisis</small></button>
+    <button data-act="goto" data-tab="patrimonio"><span>🌱</span><small>Patrimonio</small></button>
+  </nav>
+  <button class="gear" data-act="goto" data-tab="ajustes" aria-label="Ajustes">⚙️</button>
+
+  <div id="sheet"><div class="panel"><button class="grab" data-act="close" aria-label="Cerrar"></button><div class="content"></div></div></div>
+  <div id="toast" role="status"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
