@@ -1,5 +1,5 @@
 // Caché de la app para que abra al instante y funcione sin conexión.
-const CACHE = 'finanzas-2026.12.13-4';
+const CACHE = 'finanzas-2026.12.14-1';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'model.js', 'store.js', 'charts.js', 'csv.js', 'demo.js', 'manifest.webmanifest', 'icon-192.png', 'version.json'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });

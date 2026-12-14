@@ -6,7 +6,7 @@ import {
 import { groupedBars, donut, ring, lineChart } from './charts.js';
 import { parseCSV, guess, toTransactions } from './csv.js';
 
-export const VERSION = '2026.12.13-4';
+export const VERSION = '2026.12.14-1';
 // ---------- estado de la interfaz ----------
 const store = new Store();
 let S = null, L = [];
@@ -17,7 +17,7 @@ const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&
 const COLORS = ['#FFCDB8', '#BDEBD2', '#D9CFFF', '#C6E2FF', '#FFDDB0', '#FFCCE0', '#E2F3C2', '#C3EEF2', '#F3CFEE', '#CDEDEA', '#FFD9D4', '#EADFCB', '#FFEFA8', '#E6E2F0'];
 const INC = '#F7D774', EXP = '#FF9DBE', SAV = '#9B87F5';
 
-function recompute() { L = buildLedger(S); snapshotNetWorth(); }
+function recompute() { if (!S) return; L = buildLedger(S); snapshotNetWorth(); }
 function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), ms); }
 const cfg = () => S.cfg;
 const catColor = id => catById(cfg(), id)?.color || '#E6E2F0';
@@ -36,7 +36,7 @@ async function boot() {
     $('#main').innerHTML = `<div class="card"><h3>No he podido cargar tus datos</h3><p class="muted">${h(e.message)}</p><button class="btn" data-act="goto" data-tab="ajustes" data-sub="conexion">Revisar conexión</button></div>`;
     S = S || { cfg: defaultConfig(), user: { manual: [], overrides: {} }, historico: [], bank: [], inbox: [] };
   }
-  store.onChange(() => { recompute(); render(); });
+  store.onChange(st => { if (st) S = st; recompute(); render(); });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   checkUpdate(); document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
 }
