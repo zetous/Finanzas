@@ -103,7 +103,9 @@ label input, label select, .search input { display: block; width: 100%; margin-t
 label input:focus, .search input:focus { border-color: #B9A7FF; box-shadow: 0 0 0 4px #EEE9FF; }
 label.inline { display: flex; align-items: center; gap: 8px; } label.inline input { width: 110px; margin: 0; }
 label.check { display: flex; gap: 10px; align-items: center; color: var(--ink); font-weight: 600; font-size: 14px; }
-label.check input { width: 22px; height: 22px; margin: 0; accent-color: var(--lav-ink); }
+label.check input, input[type=checkbox] { flex: none; display: inline-grid; place-content: center; width: 24px; height: 24px; margin: 0; padding: 0; border-radius: 8px; border: 2px solid var(--lav-ink); background: #fff; -webkit-appearance: none; appearance: none; cursor: pointer; }
+label.check input:checked, input[type=checkbox]:checked { background: var(--lav-ink); }
+label.check input:checked::after, input[type=checkbox]:checked::after { content: ''; width: 6px; height: 11px; border: solid #fff; border-width: 0 2.5px 2.5px 0; transform: translateY(-1px) rotate(45deg); }
 input[readonly] { background: #F4F2F7; color: var(--muted); }
 input.plain { border: 0; font-size: 18px; font-weight: 700; padding: 6px; background: transparent; }
 input.emoji { width: 48px; text-align: center; font-size: 22px; border: 1.5px solid var(--line); border-radius: 12px; padding: 4px; }

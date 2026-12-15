@@ -1,12 +1,12 @@
 import { Store, settings, GitHub, exportLocalBackup, importLocal } from './store.js';
 import {
   KINDS, buildLedger, cobeeStats, addDays, monthStats, yearStats, yearsIn, recurringStatus, suggestRecurring, netWorth, applyRules,
-  catById, subName, accById, eur, r2, ym, iso, pad, addMonths, monthLabel, MES_CORTO, MESES, normText, merchantKey, parseAmount, defaultConfig,
+  catById, subName, accById, eur, r2, ym, iso, pad, addMonths, monthLabel, MES_CORTO, MESES, normText, merchantKey, parseAmount, defaultConfig, ensureDefaults,
 } from './model.js';
 import { groupedBars, donut, ring, lineChart } from './charts.js';
 import { parseCSV, guess, toTransactions } from './csv.js';
 
-export const VERSION = '2026.12.14-1';
+export const VERSION = '1.1';
 // ---------- estado de la interfaz ----------
 const store = new Store();
 let S = null, L = [];
@@ -17,7 +17,7 @@ const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&
 const COLORS = ['#FFCDB8', '#BDEBD2', '#D9CFFF', '#C6E2FF', '#FFDDB0', '#FFCCE0', '#E2F3C2', '#C3EEF2', '#F3CFEE', '#CDEDEA', '#FFD9D4', '#EADFCB', '#FFEFA8', '#E6E2F0'];
 const INC = '#F7D774', EXP = '#FF9DBE', SAV = '#9B87F5';
 
-function recompute() { if (!S) return; L = buildLedger(S); snapshotNetWorth(); }
+function recompute() { if (!S) return; ensureDefaults(S.cfg); L = buildLedger(S); snapshotNetWorth(); }
 function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), ms); }
 const cfg = () => S.cfg;
 const catColor = id => catById(cfg(), id)?.color || '#E6E2F0';
@@ -101,6 +101,8 @@ function viewInicio() {
   }
   const debts = L.debts || []; const late = debts.filter(d => d.atrasada);
   if (late.length) alerts.unshift(`<div class="alert warn" data-act="sub" data-sub="deudas" data-tab="ajustes">💸 ${late.length === 1 ? `${h(late[0].persona)} aún no te ha pagado ${h(late[0].concepto)} (${eur(late[0].importe)})` : `${late.length} pagos que te deben llevan más de una semana sin llegar`}. Toca para verlos.</div>`);
+  const liq = L.find(t => t.cuadre && Math.abs(t.cuadre.dif) > 1 && t.date >= addDays(iso(today), -40));
+  if (liq) alerts.push(`<div class="alert warn" data-act="editTx" data-id="${h(liq.id)}">💳 La liquidación de la tarjeta (${eur(liq.cuadre.liquidado)}) no cuadra con los pagos apuntados de ${MESES[+liq.cuadre.mes.slice(5) - 1]} (${eur(liq.cuadre.tarjeta)}): ${liq.cuadre.dif > 0 ? `faltan ${eur(liq.cuadre.dif)} por apuntar` : `sobran ${eur(-liq.cuadre.dif)}`}.</div>`);
   const pend = L.filter(t => t.pending && !t.pre).length;
   if (pend) alerts.push(`<div class="alert info" data-act="pending">🏷️ Tienes ${pend} movimiento${pend > 1 ? 's' : ''} sin categoría. Toca para revisarlos.</div>`);
   for (const [cat, b] of budgets) { const v = st.porCat[cat] || 0; if (v > b) alerts.push(`<div class="alert warn">${catEmoji(cat)} Te has pasado ${eur(v - b)} en ${h(catById(c, cat)?.name)}.</div>`); }
@@ -354,7 +356,7 @@ function viewAjustes() {
   <div class="card list">
     ${item('conexion', '☁️', 'Conexión de datos', mode === 'github' ? `GitHub · ${h(store.s.owner)}/${h(store.s.repo)}` : mode === 'local' ? 'Solo en este dispositivo' : 'Modo demo')}
     ${item('bancos', '🏦', 'Bancos', 'Santander, Trade Republic y sincronización')}
-    ${item('atajos', '📲', 'Atajos de iPhone', 'Apuntar Cobee y efectivo automáticamente')}
+    ${item('atajos', '📲', 'Atajos de iPhone', 'Pagos con Apple Pay y efectivo automáticamente')}
     ${item('deudas', '💸', 'Me deben y adelantos', 'Bizums pendientes, Wellhub cada mes…')}
     ${item('cobee', '🍽️', 'Cobee', 'Recarga mensual y saldo acumulado')}
     ${item('importar', '📥', 'Importar', 'Tricount, extractos CSV, histórico')}
@@ -365,7 +367,7 @@ function viewAjustes() {
     ${item('presupuestos', '🎯', 'Presupuestos', 'Límites mensuales por categoría')}
     ${item('recurrentes', '🔁', 'Recurrentes', 'Alquiler, suscripciones, Cobee…')}
   </div><div class="card list">${item('exportar', '📤', 'Exportar y copia de seguridad', 'JSON y CSV')}</div>
-  <p class="muted small center">Finanzas · funciona sin IA · tus datos son tuyos</p>`;
+  <p class="muted small center">Finanzas · versión ${VERSION} · funciona sin IA · tus datos son tuyos</p>`;
 }
 
 const SUB = {
@@ -401,20 +403,20 @@ const SUB = {
   atajos: { title: 'Atajos de iPhone', render() {
     const s = store.s; const url = `https://api.github.com/repos/${s.owner || 'TU-USUARIO'}/${s.repo || 'finanzas-datos'}/dispatches`;
     const body = '{"event_type":"gasto","client_payload":{"importe":"[Importe]","comercio":"[Comercio]","tarjeta":"[Tarjeta]"}}';
-    return `<section class="card"><h3>💳 Pagos con Cobee (automático)</h3>
+    return `<section class="card"><h3>💳 Pagos con Apple Pay (automático)</h3>
       <ol class="steps"><li>Abre <b>Atajos → Automatización → Nueva automatización → Transacción</b>.</li>
-      <li>En <b>Tarjeta</b> elige solo la de <b>Cobee</b>. Marca <b>Ejecutar inmediatamente</b>.</li>
+      <li>En <b>Tarjeta</b> marca <b>Cobee</b>, <b>Santander crédito</b> y <b>Trade Republic</b>. <b>No</b> marques la de débito de Santander: esa ya llega por el banco. Marca <b>Ejecutar inmediatamente</b>.</li>
       <li>Añade la acción <b>Obtener contenido de URL</b> con:<br>• URL: <code class="copy" data-act="copy" data-text="${h(url)}">${h(url)}</code><br>• Método: <b>POST</b><br>• Cabeceras: <code class="copy" data-act="copy" data-text="Authorization">Authorization</code> = <code>Bearer TU_TOKEN</code> y <code class="copy" data-act="copy" data-text="Accept">Accept</code> = <code class="copy" data-act="copy" data-text="application/vnd.github+json">application/vnd.github+json</code><br>• Cuerpo: <b>JSON</b> con <code>event_type</code> = <code>gasto</code> y un diccionario <code>client_payload</code> con <code>importe</code> → variable <i>Importe</i>, <code>comercio</code> → <i>Comercio</i>, <code>tarjeta</code> → <i>Tarjeta</i>.</li></ol>
       <p class="muted small">Equivale a enviar: <code class="copy" data-act="copy" data-text="${h(body)}">${h(body)}</code></p>
-      <p class="small">Cada pago con Cobee aparece en la app en ~1 minuto, ya categorizado por tus reglas.</p></section>
+      <p class="small">Cada pago aparece en la app en ~1 minuto, en su cuenta (Cobee, Santander crédito o Trade Republic según el nombre de la tarjeta) y ya categorizado por tus reglas. Si un pago llega también por el banco, se cuenta una sola vez.</p></section>
       <section class="card"><h3>💶 Gasto en efectivo (un toque)</h3>
       <ol class="steps"><li>Crea un atajo nuevo llamado <b>Gasto efectivo</b>.</li><li><b>Pedir entrada</b> (número): «¿Cuánto?» y otra (texto): «¿En qué?».</li><li><b>Obtener contenido de URL</b> igual que arriba, con <code>tarjeta</code> = <code>efectivo</code>.</li><li>Añádelo a la pantalla de inicio o al botón de Acción.</li></ol>
       <p class="muted small">Usa un token distinto al de la app, con permiso <b>Contents: Read and write</b> solo en tu repo de datos.</p></section>
-      <section class="card soft-lav"><p class="small">¿Y si pagas con Santander o Trade Republic en Apple Pay? No hace falta atajo: llegan solos desde el banco. Elige solo la tarjeta Cobee en la automatización para no duplicar.</p></section>`; } },
+      <section class="card soft-lav"><p class="small"><b>Cada tarjeta entra por una sola vía:</b><br>🔴 Cuenta Santander (nómina, recibos, Bizum, débito) → banco<br>💳 Santander crédito → atajo. La «liquidación de tarjetas de crédito» de principio de mes no cuenta como gasto y la app comprueba que cuadre<br>⚫️ Trade Republic → atajo<br>🍽️ Cobee → atajo · 💶 Efectivo → atajo manual<br>👯 Tricount → solo lo que pagaron otros</p></section>`; } },
 
   importar: { title: 'Importar', render() {
-    return `<section class="card"><h3>👯 Tricount</h3><p class="small">En Tricount: <b>Ajustes del tricount → Exportar → CSV</b>. Se importa solo tu parte de lo que pagaron otros (lo que pagaste tú ya llega por el banco).</p><label class="btn full ghost">Elegir CSV de Tricount<input type="file" accept=".csv,text/csv" hidden data-file="tricount"></label></section>
-    <section class="card"><h3>🏦 Extracto de banco (CSV)</h3><p class="small">Para meses antiguos o bancos sin conexión.</p><label class="btn full ghost">Elegir CSV<input type="file" accept=".csv,text/csv" hidden data-file="banco"></label></section>
+    return `<section class="card"><h3>👯 Tricount</h3><p class="small">Si Tricount te deja exportar (CSV o Excel), súbelo aquí. Se importa solo tu parte de lo que pagaron otros: lo que pagaste tú ya llega por el banco o el atajo.</p><label class="btn full ghost">Elegir CSV o Excel de Tricount<input type="file" accept=".csv,text/csv,.xlsx,.xls" hidden data-file="tricount"></label></section>
+    <section class="card"><h3>🏦 Extracto de banco (CSV o Excel)</h3><p class="small">Para la tarjeta de crédito, meses antiguos o bancos sin conexión. Elige la cuenta al importar (p. ej. 💳 Santander crédito). Si un movimiento ya llegó por el atajo, se cuenta una sola vez. Los PDF todavía no: mándamelos y te los convierto.</p><label class="btn full ghost">Elegir CSV o Excel<input type="file" accept=".csv,text/csv,.xlsx,.xls" hidden data-file="banco"></label></section>
     <section class="card"><h3>📗 Histórico del Excel</h3><p class="small">El archivo <code>historico.json</code> con tus totales de 2022 a 2026. En modo GitHub súbelo a la raíz de tu repo de datos.</p><label class="btn full ghost">Elegir historico.json<input type="file" accept=".json,application/json" hidden data-file="historico"></label></section>
     <section class="card"><h3>♻️ Restaurar copia</h3><label class="btn full ghost">Elegir copia (.json)<input type="file" accept=".json" hidden data-file="backup"></label></section>`; } },
 
@@ -503,6 +505,8 @@ function renderSheet() {
   const customShare = d.custom || !shares.some(([v]) => Math.abs(v - d.share) < 0.002);
   sheet(`
     <div class="sheet-head"><b>${d.isNew ? 'Nuevo movimiento' : 'Editar movimiento'}</b>${d.fromBank ? `<small class="muted">${accById(c, d.acc).emoji} ${h(accById(c, d.acc).name)} · ${h(d.src)}</small>` : ''}</div>
+    ${d.liquidacion ? `<div class="alert ${d.cuadre && Math.abs(d.cuadre.dif) > 1 ? 'warn' : 'info'}">💳 Liquidación de la tarjeta de crédito: no cuenta como gasto (los pagos ya están apuntados uno a uno).${d.cuadre ? `<br>Pagos de ${MESES[+d.cuadre.mes.slice(5) - 1]} con la tarjeta: <b>${eur(d.cuadre.tarjeta)}</b> (${d.cuadre.n}) · liquidado <b>${eur(d.cuadre.liquidado)}</b> · ${Math.abs(d.cuadre.dif) <= 1 ? '✅ cuadra' : d.cuadre.dif > 0 ? `faltan ${eur(d.cuadre.dif)} por apuntar` : `sobran ${eur(-d.cuadre.dif)}`}` : '<br>Aún no hay pagos de la tarjeta del mes anterior para comparar.'}</div>` : ''}
+    ${d.tambienAtajo ? '<div class="alert info">🔗 Este pago también llegó por el atajo del móvil; se cuenta una sola vez.</div>' : ''}
     <div class="seg small">${Object.entries(KINDS).map(([k, v]) => `<button class="${d.kind === k ? 'on' : ''}" data-act="dKind" data-k="${k}">${v.emoji} ${v.short}</button>`).join('')}</div>
     <div class="amount"><span>${d.kind === 'gasto' || d.kind === 'inversion' ? '−' : '+'}</span><input id="d-total" inputmode="decimal" value="${d.total ? String(d.total).replace('.', ',') : ''}" placeholder="0,00" ${d.fromBank ? 'readonly' : ''}><span>€</span></div>
     ${d.kind === 'gasto' ? `<div class="label">¿Compartido?</div><div class="chips wrap">${shares.map(([v, l]) => `<button class="chip ${!customShare && Math.abs(v - d.share) < 0.002 ? 'on' : ''}" data-act="dShare" data-v="${v}">${l}</button>`).join('')}<button class="chip ${customShare ? 'on' : ''}" data-act="dShare" data-v="custom">Otra</button></div>
@@ -672,7 +676,7 @@ function catDetail(cat) {
 }
 
 // ---------- importación ----------
-function importCSV(kind, text) {
+function importCSV(kind, text, name = '') {
   const p = parseCSV(text); const H = p.headers;
   const opts = H.map((x, i) => [i, x]);
   const isT = kind === 'tricount';
@@ -684,14 +688,14 @@ function importCSV(kind, text) {
     { k: 'paidBy', label: 'Columna "pagado por"', type: 'select', value: guess(H, ['paid by', 'pagado', 'payer']), options: opts },
     { k: 'share', label: 'Columna con TU parte', type: 'select', value: shareIdx >= 0 ? shareIdx : guess(H, [me]), options: opts },
     { k: 'me', label: 'Tu nombre en el Tricount', value: cfg().nombre },
-    { k: 'skipMine', label: 'Saltar lo que pagué yo (ya llega del banco)', type: 'check', value: true },
+    { k: 'skipMine', label: 'Saltar lo que pagué yo (ya llega por el banco o el atajo)', type: 'check', value: true },
   ] : [
     { k: 'date', label: 'Columna de fecha', type: 'select', value: guess(H, ['fecha', 'date', 'f. valor', 'operaci']), options: opts },
     { k: 'desc', label: 'Columna de concepto', type: 'select', value: guess(H, ['concepto', 'descrip', 'detalle', 'title']), options: opts },
     { k: 'amount', label: 'Columna de importe (con signo)', type: 'select', value: guess(H, ['importe', 'amount', 'cantidad']), options: [[-1, 'Tengo columnas Cargo y Abono'], ...opts] },
     { k: 'cargo', label: 'Cargo (si aplica)', type: 'select', value: guess(H, ['cargo', 'debe', 'debit']), options: [[-1, '—'], ...opts] },
     { k: 'abono', label: 'Abono (si aplica)', type: 'select', value: guess(H, ['abono', 'haber', 'credit']), options: [[-1, '—'], ...opts] },
-    { k: 'acc', label: 'Cuenta', type: 'select', value: 'santander', options: cfg().cuentas.map(a => [a.id, a.name]) },
+    { k: 'acc', label: 'Cuenta', type: 'select', value: /tarjeta|credito|crédito/i.test(name || '') ? 'santander-credito' : 'santander', options: cfg().cuentas.map(a => [a.id, a.name]) },
   ];
   formSheet(`Importar ${isT ? 'Tricount' : 'CSV'} · ${p.rows.length} filas`, fields, v => {
     const map = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === 'string' && /^-?\d+$/.test(x) ? Number(x) : x]));
@@ -864,8 +868,12 @@ document.addEventListener('change', e => {
   if (el.dataset.catemoji !== undefined) { c.categorias[+el.dataset.catemoji].emoji = el.value; store.saveConfig(); }
   if (el.id === 'b-banco') $('#b-otro').hidden = el.value !== 'otro';
   if (el.dataset.file && el.files[0]) {
-    const kind = el.dataset.file; el.files[0].text().then(text => {
-      if (kind === 'tricount' || kind === 'banco') return importCSV(kind, text);
+    const kind = el.dataset.file, file = el.files[0];
+    const leer = /\.xlsx?$/i.test(file.name)
+      ? file.arrayBuffer().then(async buf => { const X = await import('./xlsx.mjs'); const wb = X.read(new Uint8Array(buf), { type: 'array', cellDates: true }); return X.utils.sheet_to_csv(wb.Sheets[wb.SheetNames[0]], { FS: ';', dateNF: 'dd/mm/yyyy', blankrows: false }); })
+      : file.text();
+    leer.then(text => {
+      if (kind === 'tricount' || kind === 'banco') return importCSV(kind, text, file.name);
       const data = JSON.parse(text);
       if (store.mode === 'local' || kind === 'backup') { importLocal(kind, data); if (store.mode === 'github' && kind === 'backup') { S.cfg = data.config; S.user = data.user; store.saveConfig(); store.saveUser(); } toast('Importado ✨'); A.refresh(); }
       else toast('En modo GitHub sube historico.json a la carpeta data/ de tu repo');
@@ -873,5 +881,12 @@ document.addEventListener('change', e => {
   }
 });
 $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
+// arrastrar la ficha hacia abajo para cerrarla
+(() => {
+  const panel = $('#sheet .panel'); let y0 = null, dy = 0;
+  panel.addEventListener('touchstart', e => { const t = e.target; if (panel.scrollTop > 0 || t.closest('input, textarea, select')) { y0 = null; return; } y0 = e.touches[0].clientY; dy = 0; panel.style.transition = 'none'; }, { passive: true });
+  panel.addEventListener('touchmove', e => { if (y0 === null) return; dy = e.touches[0].clientY - y0; if (dy > 0 && panel.scrollTop <= 0) { panel.style.transform = `translateY(${dy}px)`; if (e.cancelable) e.preventDefault(); } }, { passive: false });
+  panel.addEventListener('touchend', () => { if (y0 === null) return; panel.style.transition = ''; panel.style.transform = ''; if (dy > 90) closeSheet(); y0 = null; dy = 0; });
+})();
 
 boot();

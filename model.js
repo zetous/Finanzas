@@ -41,6 +41,7 @@ export const DEFAULT_CATEGORIES = [
 export const DEFAULT_ACCOUNTS = [
   { id: 'santander', name: 'Santander', emoji: '🔴', color: '#FFC9C9', tipo: 'banco' },
   { id: 'trade-republic', name: 'Trade Republic', emoji: '⚫️', color: '#D9D9E3', tipo: 'banco' },
+  { id: 'santander-credito', name: 'Santander crédito', emoji: '💳', color: '#FFD9D9', tipo: 'tarjeta' },
   { id: 'cobee', name: 'Cobee', emoji: '🍽️', color: '#C9F0E4', tipo: 'tarjeta' },
   { id: 'efectivo', name: 'Efectivo', emoji: '💶', color: '#E6F5C9', tipo: 'efectivo' },
   { id: 'tricount', name: 'Tricount', emoji: '👯', color: '#DCD3FF', tipo: 'compartido' },
@@ -49,6 +50,17 @@ export const DEFAULT_ACCOUNTS = [
 
 // Reglas: primera que coincide gana. match = texto (sin mayúsculas) o /regex/.
 const R = (match, cat, sub, extra = {}) => ({ id: 'r-' + match.replace(/\W+/g, '-'), match, cat, sub, kind: extra.kind || (cat === 'ingresos' ? 'ingreso' : cat === 'inversion' ? 'inversion' : 'gasto'), sign: extra.sign || '', share: extra.share || 1 });
+// añade las cuentas nuevas por defecto a configuraciones ya creadas
+export function ensureDefaults(cfg) {
+  if (!cfg?.cuentas) return false; let changed = false;
+  for (const a of DEFAULT_ACCOUNTS) if (!cfg.cuentas.some(x => x.id === a.id)) { cfg.cuentas.push(structuredClone(a)); changed = true; }
+  return changed;
+}
+
+// Detección fija (no depende de las reglas guardadas)
+export const esLiquidacionTarjeta = t => t.amount < 0 && /liquidacion.*tarjeta|tarjetas? de credito/.test(normText(`${t.desc} ${t.merchant || ''}`)) && !/bonificacion/.test(normText(t.desc));
+export const esBonificacion = t => t.amount > 0 && /bonificacion/.test(normText(`${t.desc} ${t.merchant || ''}`));
+
 export const DEFAULT_RULES = [
   R('/n[oó]mina|salary|payroll/', 'ingresos', 'nomina', { sign: '+' }),
   R('/intereses|interest|zinsen/', 'ingresos', 'intereses', { sign: '+' }),
@@ -108,6 +120,7 @@ export const pad = n => String(n).padStart(2, '0');
 export const ym = d => typeof d === 'string' ? d.slice(0, 7) : `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 export const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export function addDays(date, n) { const d = new Date(date + 'T12:00'); d.setDate(d.getDate() + n); return iso(d); }
+export function daysBetween(a, b) { return Math.round((new Date(b + "T12:00") - new Date(a + "T12:00")) / 864e5); }
 export function firstOfMonth(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-01`; }
 export const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 export const MES_CORTO = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -187,11 +200,25 @@ export function buildLedger(state) {
     }
   }
 
+  // un pago que llega por el atajo Y por el banco (o un extracto importado) se queda solo una vez: gana el banco
+  const fiables = live.filter(t => t.src === 'banco' || t.src === 'import');
+  const usados = new Set(), dupDe = {}, quitar = new Set();
+  for (const a of live.filter(t => t.src === 'atajo')) {
+    const palabra = normText(a.merchant || a.desc).split(/[^a-z0-9]+/).find(w => w.length >= 3);
+    const b = fiables.find(b => !usados.has(b.id) && Math.abs(Math.abs(b.amount) - Math.abs(a.amount)) < 0.01 && Math.abs(daysBetween(a.date, b.date)) <= 3
+      && (b.acc === a.acc || (palabra && normText(`${b.desc} ${b.merchant || ''}`).includes(palabra))));
+    if (b) { usados.add(b.id); quitar.add(a.id); dupDe[b.id] = a.id; }
+  }
+
   for (let t of live) {
-    const o = ov[t.id];
+    if (quitar.has(t.id)) continue;
+    const o = ov[t.id] || (dupDe[t.id] && ov[dupDe[t.id]]) || undefined;
     if (o?.deleted || t.deleted) continue;
     if (t.mine === undefined) t = { ...t, mine: t.amount };
-    if (!t.cat && !(o && o.cat)) t = applyRules(cfg, t);
+    if (!o && t.src === 'banco' && esLiquidacionTarjeta(t)) t = { ...t, kind: 'transferencia', cat: null, sub: null, mine: t.amount, liquidacion: true, ruled: 'liquidacion' };
+    else if (!t.cat && !(o && o.cat)) t = applyRules(cfg, t);
+    if (!o && !t.ruled && !t.cat && esBonificacion(t)) t = { ...t, kind: 'reembolso', cat: 'otros', sub: 'otros', ruled: 'bonificacion' };
+    if (dupDe[t.id]) t = { ...t, tambienAtajo: true };
     if (!o && t.amount < 0 && t.mine === t.amount) {
       const ad = (cfg.adelantos || []).find(a => a.active && a.match && normText(`${t.desc} ${t.merchant || ''}`).includes(normText(a.match)));
       if (ad) { const otros = (ad.personas || []).reduce((x, p) => x + (Number(p.importe) || 0), 0); if (otros < -t.amount) t = { ...t, mine: r2(t.amount + otros), adelanto: ad.id }; }
@@ -206,6 +233,14 @@ export function buildLedger(state) {
   for (const t of out) {
     if (!t.cat && !['transferencia', 'reembolso'].includes(t.kind)) t.pending = true;
     else t.pending = !t.reviewed && !t.ruled && t.src === 'banco' && t.kind !== 'transferencia';
+  }
+  // cuadre: la liquidación de principio de mes debe coincidir con los pagos de la tarjeta del mes anterior
+  for (const t of out.filter(x => x.liquidacion)) {
+    const mes = addMonths(ym(t.date), -1);
+    const pagos = out.filter(x => x.acc === 'santander-credito' && ym(x.date) === mes && x.kind !== 'transferencia');
+    if (!pagos.length) continue;
+    const tarjeta = r2(-pagos.reduce((a, x) => a + x.amount, 0));
+    t.cuadre = { mes, tarjeta, liquidado: r2(-t.amount), dif: r2(-t.amount - tarjeta), n: pagos.length };
   }
   out.sort((a, b) => (b.date.localeCompare(a.date)) || (b.id > a.id ? 1 : -1));
   out.debts = buildDebts(state, out);

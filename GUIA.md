@@ -80,18 +80,22 @@ El permiso dura 90–180 días según el banco (lo marca la ley PSD2). La app te
 
 Si Trade Republic no aparece en Enable Banking, usa **Importar → Extracto CSV** con el export de la app de Trade Republic.
 
-## 7. Atajo de Cobee (5 min)
+## 7. Atajo de tarjetas: Cobee, Santander crédito y Trade Republic (5 min)
 
 Crea otro token fine-grained solo para el Atajo: repo `finanzas-datos`, permiso **Contents: Read and write**.
 
 En el iPhone: **Atajos → Automatización → ＋ → Transacción**:
-- Tarjeta: **solo Cobee** (así no se duplican los pagos de Santander/Trade Republic, que ya llegan del banco).
+- Tarjeta: marca **Cobee**, **Santander crédito** y **Trade Republic**. **No** marques la de débito de Santander: esa ya llega por el banco.
 - **Ejecutar inmediatamente**.
 - Acción **Obtener contenido de URL**:
   - URL: `https://api.github.com/repos/TU-USUARIO/finanzas-datos/dispatches`
   - Método: **POST**
   - Cabeceras: `Authorization` = `Bearer TU_TOKEN_DEL_ATAJO`, `Accept` = `application/vnd.github+json`
   - Cuerpo: **JSON** → `event_type` (texto) = `gasto`; `client_payload` (diccionario) con `importe` = variable *Importe*, `comercio` = *Comercio*, `tarjeta` = *Tarjeta*.
+
+La app sabe a qué cuenta va cada pago por el nombre de la tarjeta en Wallet (si contiene «Cobee», «Trade» o «Santander/crédito»). Si una tarjeta tiene otro nombre, añade `cuenta` al `client_payload` con `cobee`, `santander-credito` o `trade-republic`.
+
+**Cada tarjeta entra por una sola vía:** cuenta Santander → banco; Santander crédito, Trade Republic y Cobee → atajo; efectivo → atajo manual; Tricount → solo lo que pagaron otros. La «liquidación de las tarjetas de crédito» de principio de mes no cuenta como gasto, y la app comprueba que coincida con los pagos de la tarjeta del mes anterior. Si un pago llega por el atajo y también por el banco, se cuenta una sola vez.
 
 Para el **efectivo**: atajo normal «Gasto efectivo» con dos «Pedir entrada» (importe y concepto) y la misma petición con `tarjeta` = `efectivo`. Ponlo en la pantalla de inicio o en el botón de Acción.
 
