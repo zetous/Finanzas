@@ -162,7 +162,7 @@ export function ruleMatches(rule, tx) {
 export function applyRules(cfg, tx) {
   for (const rule of cfg.reglas) {
     if (ruleMatches(rule, tx)) {
-      return { ...tx, cat: rule.cat, sub: rule.sub, kind: rule.kind || tx.kind,
+      return { ...tx, cat: rule.cat, sub: rule.sub, kind: rule.kind || tx.kind, ...(rule.resta ? { resta: rule.resta } : {}),
         mine: r2(tx.amount * (rule.share || 1)), ruled: rule.id };
     }
   }
@@ -202,12 +202,13 @@ export function buildLedger(state) {
 
   // un pago que llega por el atajo Y por el banco (o un extracto importado) se queda solo una vez: gana el banco
   const fiables = live.filter(t => t.src === 'banco' || t.src === 'import');
-  const usados = new Set(), dupDe = {}, quitar = new Set();
+  const usados = new Set(), dupDe = {}, quitar = new Set(), alias = {};
+  for (const t of live) if (t.ref) alias[t.ref] = t.id; // referencia definitiva del banco → id que conserva la app
   for (const a of live.filter(t => t.src === 'atajo')) {
     const palabra = normText(a.merchant || a.desc).split(/[^a-z0-9]+/).find(w => w.length >= 3);
     const b = fiables.find(b => !usados.has(b.id) && Math.abs(Math.abs(b.amount) - Math.abs(a.amount)) < 0.01 && Math.abs(daysBetween(a.date, b.date)) <= 3
       && (b.acc === a.acc || (palabra && normText(`${b.desc} ${b.merchant || ''}`).includes(palabra))));
-    if (b) { usados.add(b.id); quitar.add(a.id); dupDe[b.id] = a.id; }
+    if (b) { usados.add(b.id); quitar.add(a.id); dupDe[b.id] = a.id; alias[a.id] = b.id; }
   }
 
   for (let t of live) {
@@ -243,14 +244,64 @@ export function buildLedger(state) {
     t.cuadre = { mes, tarjeta, liquidado: r2(-t.amount), dif: r2(-t.amount - tarjeta), n: pagos.length };
   }
   out.sort((a, b) => (b.date.localeCompare(a.date)) || (b.id > a.id ? 1 : -1));
-  out.debts = buildDebts(state, out);
+  out.debts = buildDebts(state, out, alias);
+  aplicarDevoluciones(cfg, out, alias);
   return out;
+}
+
+// ---------- devoluciones: Bizums que restan de un gasto ----------
+// t.resta = 'gasto' (resta del movimiento t.restaDe, en el mes de ese gasto) · 'cat' (resta de t.cat en el mes del Bizum) · 'nada'
+// Lo que ya se descontó al dividir el gasto («mi parte») no se resta dos veces.
+const esGastoVivo = t => t && t.kind === 'gasto' && t.amount < 0 && !t.pre && t.src !== 'historico';
+function aplicarDevoluciones(cfg, txs, alias) {
+  const porId = new Map(txs.map(t => [t.id, t]));
+  for (const t of txs) {
+    if (t.kind !== 'reembolso' || !(t.amount > 0)) continue;
+    const g = t.resta === 'gasto' ? porId.get(alias[t.restaDe] || t.restaDe) : null;
+    if (esGastoVivo(g)) { t.restaDe = g.id; (g.devoluciones = g.devoluciones || []).push(t.id); g.recibido = r2((g.recibido || 0) + t.amount); t.pending = false; }
+    else if (t.resta === 'cat' || t.resta === 'gasto') { // si el gasto ya no existe, se resta de su categoría
+      if (catById(cfg, t.cat)?.kind === 'gasto') { t.restaCat = true; t.pending = false; } else t.porAsignar = true;
+    } else if (!t.resta && !t.saldaDeuda && /bizum|transfer/.test(normText(t.desc))) t.porAsignar = true;
+    if (t.porAsignar) t.pending = true;
+  }
+  for (const g of txs) if (g.recibido) g.devuelto = Math.max(0, r2(g.recibido - r2(Math.abs(g.amount) - Math.abs(g.mine))));
+}
+// lo que un movimiento suma (o resta, si es negativo) a tus gastos
+export const gastoDe = t => t.kind === 'gasto' ? r2(-t.mine - (t.devuelto || 0)) : t.restaCat ? -t.amount : 0;
+
+const PISTAS = [
+  [/regal|cumple|amigo invisible|reyes/, 'regalos'], [/cena|comida|comer|desayun|merien|cafe|poke|sushi|pizza|burger|restaur|cañas|canas|brunch|tapas|vermut/, 'comer'],
+  [/\bgym|gimnas|wellhub|entren|padel|clase/, 'fijos'], [/taxi|uber|cabify|metro\b|gasolin|tren\b|parking|peaje/, 'transporte'],
+  [/\bluz\b|\bagua\b|\bgas\b|internet|alquiler|lampara|mueble|\bcasa\b/, 'casa'], [/cine|teatro|entrada|concierto|fiesta|copas/, 'ocio'],
+  [/hotel|vuelo|viaje|airbnb|apartamento/, 'viajes'], [/super\b|mercadona|lidl|compra/, 'super'], [/farmacia|medic/, 'salud'],
+];
+const VACIAS = new Set(['bizum', 'favor', 'concepto', 'recibo', 'para', 'transferencia', 'inmediata', 'pago', 'sin', 'del', 'los', 'las', 'por', 'una', 'mandato', 'ref', 'con', 'gracias']);
+const conceptoDe = t => { const d = normText(t.desc); const i = d.lastIndexOf('concepto'); const c = i >= 0 ? d.slice(i + 8) : d; return `${c} ${normText(t.note)}`.replace(/sin concepto/, ''); };
+const palabras = s => new Set(s.split(/[^a-z0-9ñ]+/).filter(w => w.length > 2 && !VACIAS.has(w)));
+
+// Propone de qué gasto restar un Bizum. Solo propone: nada se aplica hasta que se confirma.
+export function sugerirResta(cfg, txs, tx) {
+  const con = conceptoDe(tx), pal = palabras(con);
+  const pista = PISTAS.find(([re, c]) => re.test(con) && catById(cfg, c)?.kind === 'gasto')?.[1] || null;
+  const imp = Math.abs(tx.amount);
+  const gastos = txs.filter(g => esGastoVivo(g) && g.id !== tx.id && g.acc !== 'tricount' && g.date >= addDays(tx.date, -60) && g.date <= addDays(tx.date, 3) && gastoDe(g) + (tx.restaDe === g.id ? imp : 0) >= imp - 0.5)
+    .map(g => {
+      let p = 0; const total = Math.abs(g.amount);
+      if (pista && g.cat === pista) p += 3;
+      for (const w of palabras(`${conceptoDe(g)} ${normText(g.merchant)}`)) if (pal.has(w)) p += 4;
+      if (Math.abs(total - imp) < 0.01) p += 5;
+      else if ([2, 3, 4, 5, 6].some(n => Math.abs(total / n - imp) < 0.02)) p += 2;
+      const dias = Math.abs(daysBetween(g.date, tx.date)); p += dias <= 3 ? 1 : dias > 30 ? -1 : 0;
+      return { g, p };
+    }).sort((a, b) => b.p - a.p || b.g.date.localeCompare(a.g.date));
+  const top = gastos[0]?.p >= 5 && gastos[0].p > (gastos[1]?.p ?? 0) ? gastos[0].g : null;
+  return { gasto: top, cat: pista, lista: gastos.map(x => x.g) };
 }
 
 // ---------- me deben ----------
 // Deudas manuales (user.deudas) + adelantos recurrentes (cfg.adelantos, p. ej. Wellhub cada mes).
 // Un Bizum/transferencia entrante con el nombre de la persona y el mismo importe la marca como cobrada.
-export function buildDebts(state, txs) {
+export function buildDebts(state, txs, alias = {}) {
   const { cfg, user = {} } = state;
   const hoy = iso(new Date()); const inicio = cfg.inicio || '1970-01-01';
   const estado = user.deudasEstado || {};
@@ -267,6 +318,7 @@ export function buildDebts(state, txs) {
     }
   }
   // gastos compartidos: lo que pagaste de más (total − tu parte) es dinero que te deben, aunque no hayas dicho quién
+  for (const d of list) if (alias[d.gastoId]) d.gastoId = alias[d.gastoId];
   const vinculados = new Set(list.map(d => d.gastoId).filter(Boolean));
   for (const t of txs) {
     if (t.kind !== 'gasto' || t.pre || t.src === 'historico' || t.acc === 'tricount' || t.adelanto || t.date < inicio || vinculados.has(t.id)) continue;
@@ -276,7 +328,16 @@ export function buildDebts(state, txs) {
   }
   for (const d of list) if (estado[d.id]) Object.assign(d, estado[d.id]);
   const used = new Set(list.filter(d => d.cobrado && d.txId).map(d => d.txId));
-  const incoming = txs.filter(t => t.amount > 0 && t.src !== 'historico' && !t.pre && !['nomina', 'intereses', 'cobee'].includes(t.sub)).sort((a, b) => a.date.localeCompare(b.date));
+  // Bizums que se han vinculado a mano a un gasto: saldan antes lo que se debía de ese gasto
+  for (const t of txs) {
+    if (t.kind !== 'reembolso' || t.resta !== 'gasto') continue;
+    const gid = alias[t.restaDe] || t.restaDe; const abiertas = list.filter(d => d.gastoId === gid && !d.cobrado);
+    const d = abiertas.find(d => !d.sinAsignar && normText(t.desc).includes(normText(d.persona).split(/\s+/)[0])) || abiertas.find(d => Math.abs(d.importe - t.amount) < 0.5) || abiertas.find(d => d.sinAsignar);
+    if (!d) continue;
+    if (t.amount >= d.importe - 0.5) Object.assign(d, { cobrado: true, auto: true, txId: t.id, fechaCobro: t.date });
+    else d.importe = r2(d.importe - t.amount);
+  }
+  const incoming = txs.filter(t => t.amount > 0 && !['gasto', 'cat'].includes(t.resta) && t.src !== 'historico' && !t.pre && !['nomina', 'intereses', 'cobee'].includes(t.sub)).sort((a, b) => a.date.localeCompare(b.date));
   for (const d of list.filter(d => !d.cobrado && !d.noAuto).sort((a, b) => a.date.localeCompare(b.date))) {
     if (d.sinAsignar) {
       // sin nombre: solo se empareja un Bizum/transferencia de importe exacto, en los 30 días siguientes
@@ -295,6 +356,7 @@ export function buildDebts(state, txs) {
   }
   for (const d of list) { d.vence = addDays(d.date, d.plazo ?? 7); d.atrasada = !d.cobrado && hoy > d.vence; }
   // los cobros emparejados son reembolsos, no ingresos
+  for (const t of txs) if (used.has(t.id)) t.saldaDeuda = true;
   for (const t of txs) if (used.has(t.id) && !(user.overrides || {})[t.id]?.kind) { t.kind = 'reembolso'; t.cat = null; t.pending = false; }
   list.sort((a, b) => b.date.localeCompare(a.date));
   return list;
@@ -336,17 +398,21 @@ function pairTransfers(cfg, txs, ov) {
 
 // ---------- estadísticas ----------
 export function monthStats(txs, month) {
-  const s = { month, ingresos: 0, gastos: 0, inversion: 0, reembolsos: 0, adelantado: 0, porCat: {}, porSub: {} };
+  const s = { month, ingresos: 0, gastos: 0, inversion: 0, reembolsos: 0, restado: 0, adelantado: 0, porCat: {}, porSub: {} };
   for (const t of txs) {
     if (t.pre || ym(t.date) !== month) continue;
     if (t.kind === 'gasto') {
-      const v = -t.mine; s.gastos += v;
+      const v = gastoDe(t); s.gastos += v; s.restado += t.devuelto || 0;
+      if (t.recibido) s.reembolsos += r2(t.recibido - (t.devuelto || 0));
       s.porCat[t.cat || 'sin'] = (s.porCat[t.cat || 'sin'] || 0) + v;
       const k = `${t.cat}/${t.sub}`; s.porSub[k] = (s.porSub[k] || 0) + v;
       if (t.mine !== t.amount) s.adelantado += (t.mine - t.amount);
     } else if (t.kind === 'ingreso') { s.ingresos += t.mine; const k = `ingresos/${t.sub}`; s.porSub[k] = (s.porSub[k] || 0) + t.mine; }
     else if (t.kind === 'inversion') s.inversion += -t.mine;
-    else if (t.kind === 'reembolso') s.reembolsos += t.amount;
+    else if (t.restaCat) {
+      s.gastos -= t.amount; s.restado += t.amount;
+      s.porCat[t.cat] = (s.porCat[t.cat] || 0) - t.amount; const k = `${t.cat}/${t.sub}`; s.porSub[k] = (s.porSub[k] || 0) - t.amount;
+    } else if (t.kind === 'reembolso' && t.saldaDeuda && t.resta !== 'gasto') s.reembolsos += t.amount;
   }
   s.ahorro = s.ingresos - s.gastos;
   s.tasa = s.ingresos > 0 ? s.ahorro / s.ingresos : 0;

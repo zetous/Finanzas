@@ -148,3 +148,12 @@ Nuevo respecto al Excel: cada gasto guarda **total y tu parte** (adiós a los `/
 Si cambias el Excel, pídeme que lo vuelva a convertir y sube el nuevo `historico.json` a la raíz del repo de datos.
 
 Las fórmulas de sueldo de 2025–2026 con una parte entre paréntesis (p. ej. `=1720.62+(220)`) se han separado como «Cobee y extras»; el resto, como nómina.
+
+## Bizums que te hacen (devoluciones)
+
+Un Bizum recibido no cuenta como ingreso. En Inicio, en **↩️ Bizums por asignar**, la app te propone de qué restarlo: toca ✓ si acierta, o toca el Bizum para elegir otra cosa.
+- **Un gasto**: baja ese gasto, en el mes en que lo pagaste.
+- **Una categoría**: baja la categoría en el mes del Bizum. Úsalo si la compra no está apuntada.
+- **De nada**: ni ingreso ni descuento.
+
+Si ya habías dividido el gasto («¿Compartido?») o la persona estaba en 💸 Me deben, no se resta dos veces.
